@@ -1,11 +1,17 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, Outlet } from 'react-router-dom';
+import { getSession } from '../auth';
+import NavBar from './NavBar';
 
-function ProtectedRoute({ children }) {
-  const user = localStorage.getItem('user_data');
-  if (!user) {
-    return <Navigate to="/" />;
+function ProtectedRoute() {
+  if (!getSession()) {
+    return <Navigate to="/" replace />;
   }
-  return children;
+  return (
+    <>
+      <NavBar />
+      <Outlet />
+    </>
+  );
 }
 
 export default ProtectedRoute;
