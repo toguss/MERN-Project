@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { postJSON } from '../api';
 import { COUNTRIES, imagePath } from '../data/countries';
@@ -23,6 +23,12 @@ function buildQuestions(mode) {
     const wrong = shuffle(COUNTRIES.filter((c) => c.code !== country.code)).slice(0, 3);
     return { country, options: shuffle([country, ...wrong]) };
   });
+}
+
+// country code -> name, e.g. nameOf('IT') -> 'Italy'
+function nameOf(code) {
+  const found = COUNTRIES.find((c) => c.code === code);
+  return found ? found.name : code;
 }
 
 // longest streak of consecutive correct answers
@@ -118,23 +124,62 @@ function QuizPage() {
     }
   }
 
+  useEffect(() => {
+    if (phase !== 'playing') return;
+    function onKey(e) {
+      if (guess === null && e.key >= '1' && e.key <= '4') {
+        const option = questions[index].options[Number(e.key) - 1];
+        if (option) handleGuess(option);
+      } else if (guess !== null && e.key === 'Enter' && e.target.tagName !== 'BUTTON') {
+        handleNext();   // (a focused button already handles Enter by itself)
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+
   // ---------- MENU ----------
+    // ---------- MENU ----------
   if (phase === 'menu') {
+    const sampleOutline = COUNTRIES.find((c) => c.outline);
+    const sampleFlag = COUNTRIES.find((c) => c.code === 'BR') || COUNTRIES[0];
+
     return (
       <div className="container">
+        <p className="eyebrow">Geography quiz</p>
         <h1>Name That Country</h1>
-        <p>Up to {MAX_QUESTIONS} questions per game. Choose a mode:</p>
-        <div className="choices">
-          <button onClick={() => startGame('outline')}>Country Outlines</button>
-          <button onClick={() => startGame('flag')}>Flags</button>
+        <p className="lead">{MAX_QUESTIONS} rounds, 4 choices each. How well do you know the world?</p>
+
+        <div className="mode-cards">
+          <button className="mode-card" onClick={() => startGame('outline')}>
+            {sampleOutline && <img src={imagePath('outline', sampleOutline.code)} alt="" />}
+            <strong>Country Outlines</strong>
+            <span>Guess the country from its shape.</span>
+            <em>Start →</em>
+          </button>
+          <button className="mode-card" onClick={() => startGame('flag')}>
+            <img src={imagePath('flag', sampleFlag.code)} alt="" />
+            <strong>Flags</strong>
+            <span>Guess the country from its flag.</span>
+            <em>Start →</em>
+          </button>
         </div>
+
         {menuError && <p className="error">{menuError}</p>}
+
+        <div className="how-to">
+          <div><span>1</span>Pick a mode</div>
+          <div><span>2</span>Click an answer or press <kbd>1</kbd>–<kbd>4</kbd></div>
+          <div><span>3</span>Press <kbd>Enter</kbd> for the next country</div>
+        </div>
       </div>
     );
   }
 
   // ---------- FINISHED ----------
   if (phase === 'finished') {
+    const missed = answers.filter((a) => !a.correct);
     return (
       <div className="container">
         <h1>Game Over</h1>
@@ -153,6 +198,25 @@ function QuizPage() {
           </>
         )}
 
+
+                {missed.length === 0 ? (
+          <p className="success">Perfect game, no misses!</p>
+          ) : (
+            <>
+              <h2>Review: what you missed</h2>
+              <ul className="review">
+                {missed.map((a) => (
+                  <li key={a.country}>
+                    <img src={imagePath(mode, a.country)} alt={nameOf(a.country)} />
+                    <div>
+                      <strong>{nameOf(a.country)}</strong>
+                      <span>You picked {nameOf(a.guess)}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}  
         <div className="button-row">
           <button onClick={() => setPhase('menu')}>Play Again</button>
           <button onClick={() => navigate('/leaderboard')}>Leaderboard</button>
@@ -167,14 +231,22 @@ function QuizPage() {
   const isCorrect = guess === current.country.code;
 
   function buttonClass(option) {
-    if (guess !== option.code) return '';
-    return isCorrect ? 'correct' : 'wrong';
+    if (guess === null) return '';                              // not answered yet
+    if (option.code === current.country.code) return 'correct'; // always show the right answer
+    if (option.code === guess) return 'wrong';                  // the player's wrong pick
+    return '';
   }
 
   return (
     <div className="container">
       <h1>Name That Country</h1>
       <p>Question {index + 1} of {questions.length} · Correct so far: {correctCount}</p>
+      <div className="progress-track">
+        <div
+          className="progress-fill"
+          style={{ width: `${(answers.length / questions.length) * 100}%` }}
+         />
+        </div>
 
       <img
         src={imagePath(mode, current.country.code)}
