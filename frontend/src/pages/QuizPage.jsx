@@ -5,6 +5,18 @@ import { COUNTRIES, imagePath } from '../data/countries';
 
 const MAX_QUESTIONS = 10;
 
+const SAVE_KEY = 'geogame_quiz';   // where an unfinished game is kept
+
+// read the unfinished game saved in this tab (or null if there isn't one)
+function loadSavedGame() {
+  try {
+    const game = JSON.parse(sessionStorage.getItem(SAVE_KEY));
+    return game && game.questions && game.questions.length ? game : null;
+  } catch {
+    return null;
+  }
+}
+
 // Fisher-Yates shuffle (returns a new array)
 function shuffle(list) {
   const copy = [...list];
@@ -45,18 +57,29 @@ function longestRun(answers) {
 function QuizPage() {
   const navigate = useNavigate();
 
-  const [phase, setPhase] = useState('menu');   // 'menu' | 'playing' | 'finished'
-  const [mode, setMode] = useState('flag');     // 'outline' | 'flag'
-  const [questions, setQuestions] = useState([]);
-  const [index, setIndex] = useState(0);
-  const [guess, setGuess] = useState(null);     // country code clicked, or null
-  const [answers, setAnswers] = useState([]);   // [{ country, guess, correct }]
-  const [startTime, setStartTime] = useState(0);
+  const [saved] = useState(loadSavedGame);      // read once, when the page opens
+
+  const [phase, setPhase] = useState(saved ? 'playing' : 'menu');
+  const [mode, setMode] = useState(saved ? saved.mode : 'flag');
+  const [questions, setQuestions] = useState(saved ? saved.questions : []);
+  const [index, setIndex] = useState(saved ? saved.index : 0);
+  const [guess, setGuess] = useState(saved ? saved.guess : null);
+  const [answers, setAnswers] = useState(saved ? saved.answers : []);
+  const [startTime, setStartTime] = useState(saved ? saved.startTime : 0);
   const [result, setResult] = useState(null);   // response from /api/savegame
   const [saveError, setSaveError] = useState('');
   const [menuError, setMenuError] = useState('');
 
   const correctCount = answers.filter((a) => a.correct).length;
+
+  // keep an unfinished game saved, so leaving the page doesn't lose it
+  useEffect(() => {
+    if (phase === 'playing') {
+      sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode, questions, index, guess, answers, startTime }));
+    } else {
+      sessionStorage.removeItem(SAVE_KEY);   // finished or back at the menu: nothing to resume
+    }
+  }, [phase, mode, questions, index, guess, answers, startTime]);
 
   function startGame(chosenMode) {
     const built = buildQuestions(chosenMode);
@@ -275,6 +298,8 @@ function QuizPage() {
           <button onClick={handleNext}>{isLast ? 'Finish' : 'Next'}</button>
         </>
       )}
+
+      <button className="quit" onClick={() => setPhase('menu')}>Quit game</button>
     </div>
   );
 }

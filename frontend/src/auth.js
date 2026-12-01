@@ -20,4 +20,7 @@ export function updateToken(token) {
 
 export function clearSession() {
   localStorage.removeItem(KEY);
+  sessionStorage.removeItem('geogame_quiz');   // don't let the next person resume this game
 }
+
+
