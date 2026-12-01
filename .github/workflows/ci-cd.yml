@@ -1,0 +1,88 @@
+name: CI/CD
+
+on:
+  push:
+    branches: ['**']     # every branch gets tested
+  workflow_dispatch:     # adds a "Run workflow" button on the Actions tab
+
+jobs:
+  # ---------- CI: backend ----------
+  api-tests:
+    name: API tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4            # download the repo
+      - uses: actions/setup-node@v4          # install Node
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci                          # install exactly what package-lock.json says
+      - run: npm test                        # test/api.test.js (fake database, no real emails)
+
+  # ---------- CI: frontend ----------
+  website-build:
+    name: Website lint + build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend          # every "run" below happens inside frontend/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint                    # oxlint: catches code mistakes
+      - run: npm run build                   # same build you run by hand -> frontend/dist
+      - uses: actions/upload-artifact@v4     # hand the built site to the deploy job
+        with:
+          name: website
+          path: frontend/dist
+
+  # ---------- CD: deploy ----------
+  deploy:
+    name: Deploy to droplet
+    needs: [api-tests, website-build]        # only if BOTH jobs above passed
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: deploy                      # never run two deploys at once
+    env:
+      TARGET: ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4   # the built site from website-build
+        with:
+          name: website
+          path: dist
+
+      - name: Set up the SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "${{ secrets.SERVER_HOST }}" >> ~/.ssh/known_hosts
+
+      - name: Upload API and website
+        run: |
+          scp -i ~/.ssh/deploy_key api.js createJWT.js email.js server.js package.json package-lock.json "$TARGET:/var/cardsServer/"
+          ssh -i ~/.ssh/deploy_key "$TARGET" "rm -rf /tmp/geogame-dist"
+          scp -i ~/.ssh/deploy_key -r dist "$TARGET:/tmp/geogame-dist"
+
+      - name: Install, swap in the website, restart the API
+        run: |
+          ssh -i ~/.ssh/deploy_key "$TARGET" '
+            set -e
+            export PATH=/usr/local/bin:$PATH
+            cd /var/cardsServer
+            npm ci --omit=dev
+            rm -rf /var/www/html-backup
+            cp -r /var/www/html /var/www/html-backup
+            cp -r /tmp/geogame-dist/* /var/www/html/
+            rm -rf /tmp/geogame-dist
+            pm2 restart express-server
+          '
+
+      - name: Check the live API answers
+        run: curl --fail --silent --retry 5 --retry-delay 3 --retry-all-errors "https://${{ secrets.SERVER_HOST }}/api/health"
